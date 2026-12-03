@@ -9,7 +9,7 @@
     if(!res.ok)throw Error(body?.message||body?.error||`HTTP ${res.status}`);
     return body;
   }
-  function useData(data){for(const key of ['cylinders','batches','issues','organizations'])state[key]=Array.isArray(data[key])?data[key]:[];renderNav();render();applyRoleControls()}
+  function useData(data){for(const key of ['cylinders','batches','issues','organizations'])state[key]=Array.isArray(data[key])?data[key]:[];initializeBatchLinks();renderNav();render();applyRoleControls()}
   async function load(){
     const rows=await api('/rest/v1/registry_state?select=data,version&id=eq.1');
     if(!rows.length)throw Error('Серверное хранилище не настроено');
