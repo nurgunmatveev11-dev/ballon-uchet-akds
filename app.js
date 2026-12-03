@@ -2,6 +2,7 @@ const seed={cylinders:[{id:'B-000124',made:'2023-05-16',inspection:'2028-05-16',
 const cloudMode=Boolean(window.BALLOON_CLOUD_CONFIG?.url);
 const state=cloudMode?{cylinders:[],batches:[],issues:[],organizations:[]}:JSON.parse(localStorage.getItem('balloon-registry-v1')||JSON.stringify(seed));
 function uid(){return'CYL-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6).toUpperCase()}state.cylinders.forEach(c=>c.uid||(c.uid=uid()));const migrateRefs=a=>(a||[]).map(v=>state.cylinders.some(c=>c.uid===v)?v:(state.cylinders.find(c=>c.id===v)?.uid||v));state.batches.forEach(b=>{b.cylinders=migrateRefs(b.cylinders);b.defects=migrateRefs(b.defects)});state.issues.forEach(i=>{i.cylinders=migrateRefs(i.cylinders);i.cancelled??=false});
+initializeBatchLinks();
 const nav=[['dashboard','▦','Главная'],['cylinders','◉','Данные о баллонах'],['batches','▣','Создание партии'],['issue','↗','Выдача баллонов'],['return','↙','Возврат баллонов'],['receive','↓','Приём баллонов']];let route='dashboard';const $=s=>document.querySelector(s),view=$('#view'),today=()=>localDay();const save=note=>{if(!cloudMode)localStorage.setItem('balloon-registry-v1',JSON.stringify(state));window.dispatchEvent(new CustomEvent('balloon:save',{detail:{note:note||window.BALLOON_AUDIT_NOTE||'Обновление реестра'}}));window.BALLOON_AUDIT_NOTE=''};const date=d=>{if(!d)return'—';let parsed=new Date(d+'T12:00:00');return Number.isNaN(parsed.getTime())?escapeHTML(d):new Intl.DateTimeFormat('ru-RU').format(parsed)};const cyl=u=>state.cylinders.find(c=>c.uid===u);const usable=()=>state.cylinders.filter(c=>['На складе','Возвращён'].includes(c.status));
 function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2600)}function status(s){return`<span class="status ${s==='Выдан'?'issued':(['Освидетельствование','Брак'].includes(s)?'service':'')}">${escapeHTML(s)}</span>`}const head=(t,d,a='')=>`<div class="page-head"><div><h1>${t}</h1><p>${d}</p></div>${a}</div>`;
 function renderNav(){$('#nav').innerHTML=nav.map(n=>`<button class="nav-item ${route===n[0]?'active':''}" data-route="${n[0]}"><span class="nav-icon">${n[1]}</span>${n[2]}</button>`).join('');$('#breadcrumbs').textContent=nav.find(n=>n[0]===route)?.[2]||'';bindRoutes()}function bindRoutes(){document.querySelectorAll('[data-route]').forEach(b=>b.onclick=()=>go(b.dataset.route))}function go(r){route=r;renderNav();render();$('.sidebar').classList.remove('open')}
@@ -9,10 +10,10 @@ function latest(){return state.cylinders.flatMap(c=>c.history.map(h=>({when:h[0]
 function cylinders(){view.innerHTML=head('Данные о баллонах','Заводской номер может повторяться: учёт ведётся по внутреннему ID.',`<button class="button" id="addCylinder">+ Добавить баллон</button>`)+`<div class="toolbar"><input id="search" class="search" placeholder="Поиск по номеру, ID, организации…"></div><div class="card table-wrap"><table class="table"><thead><tr><th>Внутренний ID</th><th>Номер баллона</th><th>Объём</th><th>Статус</th><th>Кому</th><th></th></tr></thead><tbody id="cylinderRows"></tbody></table></div>`;let draw=()=>{let q=$('#search').value.toLowerCase();$('#cylinderRows').innerHTML=state.cylinders.filter(c=>[c.uid,c.id,c.status,cylinderIssues(c.uid)[0]?.org,c.manufacturer].join(' ').toLowerCase().includes(q)).map(c=>`<tr class="clickable" data-cylinder="${escapeHTML(c.uid)}"><td class="mono">${escapeHTML(c.uid)}</td><td class="mono"><strong>${escapeHTML(c.id)}</strong></td><td>${escapeHTML(c.volume)} л</td><td>${status(c.status)}</td><td>${escapeHTML(cylinderIssues(c.uid)[0]?.org || "—")}</td><td>›</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Ничего не найдено</td></tr>';document.querySelectorAll('[data-cylinder]').forEach(e=>e.onclick=()=>cylinderModal(e.dataset.cylinder))};$('#search').oninput=draw;draw();$('#addCylinder').onclick=cylinderForm}
 function cylinderModal(u){let c=cyl(u),fill=c.history.filter(h=>h[1]==='Наполнение');open(`<h2>${escapeHTML(c.id)}</h2><p>Внутренний идентификатор: <strong class="mono">${escapeHTML(c.uid)}</strong></p><div class="detail-grid"><div class="detail"><span>Статус</span>${status(c.status)}</div><div class="detail"><span>Объём</span><strong>${escapeHTML(c.volume)} л</strong></div><div class="detail"><span>Производитель</span><strong>${escapeHTML(c.manufacturer||'Не указан')}</strong></div><div class="detail"><span>Держатель</span><strong>${escapeHTML(c.holder||'Не указан')}</strong></div><div class="detail"><span>Произведён</span><strong>${cylinderMonth(c.made)}</strong></div><div class="detail"><span>Освидетельствование</span><strong>${cylinderMonth(c.inspection)}</strong></div></div><h3>Наполнения и серии</h3><div class="timeline">${fill.map(h=>`<div class="timeline-row"><strong>${escapeHTML(h[2])}</strong><small>${date(h[0])}</small></div>`).join('')||'<div class="timeline-row">Данных о наполнении пока нет</div>'}</div><h3>Полная история</h3><div class="timeline">${c.history.map(h=>`<div class="timeline-row"><strong>${escapeHTML(h[1])}</strong><small>${date(h[0])} · ${escapeHTML(h[2])}</small></div>`).join('')||'<div class="timeline-row">Операций ещё не было</div>'}</div><div class="form-actions"><button class="button secondary" data-close>Закрыть</button></div>`)}
 function cylinderForm(){open(`<h2>Новый баллон</h2><p>Поля со звёздочкой обязательны. Производитель и держатель — желательны.</p><form id="cylinderForm" class="form-grid"><label class="field">Номер баллона *<input required name="id"></label><label class="field">Объём, л *<input required name="volume" type="number" value="40"></label><label class="field">Дата производства *<input required name="made" type="month" placeholder="ГГГГ-ММ" pattern="[0-9]{4}-(0[1-9]|1[0-2])"></label><label class="field">Дата освидетельствования *<input required name="inspection" type="month" placeholder="ГГГГ-ММ" pattern="[0-9]{4}-(0[1-9]|1[0-2])"></label><label class="field">Производитель<input name="manufacturer"></label><label class="field">Держатель<input name="holder"></label><div class="form-actions full"><button type="button" class="button secondary" data-close>Отмена</button><button class="button">Добавить</button></div></form>`);$('#cylinderForm').onsubmit=e=>{e.preventDefault();let x=Object.fromEntries(new FormData(e.target));x.uid=uid();x.status='На складе';x.history=[[today(),'Приём','Добавлен в реестр']];state.cylinders.push(x);save();close();cylinders();toast(`Баллон добавлен: ${x.uid}`)}}
-function batches(){view.innerHTML=head('Создание партий','Партии наполнения и учёт брака.',`<button class="button" id="newBatch">+ Новая партия</button>`)+`<div class="card table-wrap"><table class="table"><thead><tr><th>Серия</th><th>Наполнение</th><th>Срок годности</th><th>Наполнял</th><th>Баллонов / брак</th><th></th></tr></thead><tbody>${state.batches.map((b,i)=>{const complete=allBatchCylindersReturned(batchMovements(b));return `<tr class="${complete ? "batch-returned" : ""}"><td class="mono"><strong>${escapeHTML(b.number)}</strong>${complete ? "<small>Все баллоны возвращены</small>" : ""}</td><td>${date(b.produced)}</td><td>${date(b.expiry)}</td><td>${escapeHTML(b.filler||'—')}</td><td>${b.cylinders.length} / ${b.defects.length}</td><td><button class="button secondary small" data-batch-info="${i}">Информация</button> <button class="button secondary small" data-edit-batch="${i}">Изменить</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Партий пока нет</td></tr>'}</tbody></table></div>`;$('#newBatch').onclick=()=>batchForm();document.querySelectorAll('[data-edit-batch]').forEach(b=>b.onclick=()=>batchForm(+b.dataset.editBatch));view.querySelectorAll('[data-batch-info]').forEach(button=>button.onclick=()=>batchDetail(Number(button.dataset.batchInfo)))}
+function batches(){view.innerHTML=head('Создание партий','Партии наполнения и учёт брака.',`<button class="button" id="newBatch">+ Новая партия</button>`)+`<div class="card table-wrap"><table class="table"><thead><tr><th>Серия</th><th>Наполнение</th><th>Срок годности</th><th>Наполнял</th><th>Баллонов / брак</th><th></th></tr></thead><tbody>${state.batches.map((b,i)=>{const complete=allBatchCylindersReturned(batchMovements(b));return `<tr class="${complete ? "batch-returned" : ""}"><td class="mono"><strong>${escapeHTML(b.number)}</strong> <small>${escapeHTML(batchReference(b.batchId))}</small>${complete ? "<small>Все баллоны возвращены</small>" : ""}</td><td>${date(b.produced)}</td><td>${date(b.expiry)}</td><td>${escapeHTML(b.filler||'—')}</td><td>${b.cylinders.length} / ${b.defects.length}</td><td><button class="button secondary small" data-batch-info="${i}">Информация</button> <button class="button secondary small" data-edit-batch="${i}">Изменить</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Партий пока нет</td></tr>'}</tbody></table></div>`;$('#newBatch').onclick=()=>batchForm();document.querySelectorAll('[data-edit-batch]').forEach(b=>b.onclick=()=>batchForm(+b.dataset.editBatch));view.querySelectorAll('[data-batch-info]').forEach(button=>button.onclick=()=>batchDetail(Number(button.dataset.batchInfo)))}
 function batchForm(index) {
   const old = state.batches[index];
-  const lockedNumber = old && state.issues.some(issue => issue.cylinders.some(id => seriesForCylinder(issue, id) === old.number));
+  const lockedNumber = old && state.issues.some(issue => issue.cylinders.some(id => issueBatchId(issue, id) === old.batchId));
   const chosen = new Set(old?.cylinders || []);
   const available = state.cylinders.filter(cylinder => chosen.has(cylinder.uid) ||
     ['На складе', 'Возвращён'].includes(cylinder.status));
@@ -39,14 +40,14 @@ function open(h){$('#modalContent').innerHTML=`<button type="button" class="moda
 // Manual serials entered while creating a batch become incomplete registry cards.
 function nextDeliveryNumber(){let numbers=state.issues.map(i=>+(String(i.deliveryNumber||'').match(/\d+/)?.[0]||0));return`П-${String((Math.max(0,...numbers)+1)).padStart(5,'0')}`}
 function escapeHTML(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
-function protocol(x){let rows=x.cylinders.map((u,i)=>{let c=cyl(u);return`<tr><td>${i+1}</td><td>${escapeHTML(c?.id||u)}</td><td>${escapeHTML(c?.volume||'не указан')} л</td><td>${escapeHTML(seriesForCylinder(x,u))}</td></tr>`}).join('');open(`<div id="protocolDocument"><h2>Протокол поставки ${escapeHTML(x.deliveryNumber||'')}</h2><p>${escapeHTML(x.org)} · ${date(x.date)}</p><div class="detail-grid"><div class="detail"><span>Номер поставки</span><strong>${escapeHTML(x.deliveryNumber||'—')}</strong></div><div class="detail"><span>Накладная бухгалтерии</span><strong>№${escapeHTML(x.invoice)}</strong></div><div class="detail"><span>Серия</span><strong>${escapeHTML(x.batch)}</strong></div>${x.seriesDetails?.length>1?"":`<div class="detail"><span>Дата производства</span><strong>${date(x.production)}</strong></div><div class="detail"><span>Дата разрешения</span><strong>${date(x.permission)}</strong></div><div class="detail"><span>Срок годности</span><strong>${date(x.expiry)}</strong></div>`}<div class="detail"><span>Баллонов</span><strong>${x.cylinders.length}</strong></div></div>${issueSeriesDates(x)}<table class="table"><thead><tr><th>№</th><th>Баллон</th><th>Объём</th><th>Серия</th></tr></thead><tbody>${rows}</tbody></table><p>Выдал: <strong>${escapeHTML(x.employee)}</strong> ____________________</p><p>Получил: ____________________ &nbsp; Подпись: ____________________</p></div><div class="form-actions"><button class="button secondary" data-close>Закрыть</button><button class="button secondary" id="wordProtocol">Word</button><button class="button" id="printProtocol">Печать / PDF</button></div>`);$('#printProtocol').onclick=()=>window.print();$('#wordProtocol').onclick=()=>downloadWord(x.deliveryNumber||x.invoice)}
+function protocol(x){let rows=x.cylinders.map((u,i)=>{let c=cyl(u);return`<tr><td>${i+1}</td><td>${escapeHTML(c?.id||u)}</td><td>${escapeHTML(c?.volume||'не указан')} л</td><td>${escapeHTML(seriesForCylinder(x,u))} ${escapeHTML(batchReference(issueBatchId(x,u)))}</td></tr>`}).join('');open(`<div id="protocolDocument"><h2>Протокол поставки ${escapeHTML(x.deliveryNumber||'')}</h2><p>${escapeHTML(x.org)} · ${date(x.date)}</p><div class="detail-grid"><div class="detail"><span>Номер поставки</span><strong>${escapeHTML(x.deliveryNumber||'—')}</strong></div><div class="detail"><span>Накладная бухгалтерии</span><strong>№${escapeHTML(x.invoice)}</strong></div><div class="detail"><span>Серия</span><strong>${escapeHTML(x.batch)}</strong></div>${x.seriesDetails?.length>1?"":`<div class="detail"><span>Дата производства</span><strong>${date(x.production)}</strong></div><div class="detail"><span>Дата разрешения</span><strong>${date(x.permission)}</strong></div><div class="detail"><span>Срок годности</span><strong>${date(x.expiry)}</strong></div>`}<div class="detail"><span>Баллонов</span><strong>${x.cylinders.length}</strong></div></div>${issueSeriesDates(x)}<table class="table"><thead><tr><th>№</th><th>Баллон</th><th>Объём</th><th>Серия</th></tr></thead><tbody>${rows}</tbody></table><p>Выдал: <strong>${escapeHTML(x.employee)}</strong> ____________________</p><p>Получил: ____________________ &nbsp; Подпись: ____________________</p></div><div class="form-actions"><button class="button secondary" data-close>Закрыть</button><button class="button secondary" id="wordProtocol">Word</button><button class="button" id="printProtocol">Печать / PDF</button></div>`);$('#printProtocol').onclick=()=>window.print();$('#wordProtocol').onclick=()=>downloadWord(x.deliveryNumber||x.invoice)}
 
 nav.splice(3,0,['batch-data','▤','Данные о партиях']);
 function render(){({dashboard,cylinders,batches,'batch-data':batchesData,issue:issuanceForm,return:returns,'return-history':returnHistory,receive}[route])()}
 renderNav();
 
-function batchesData(){view.innerHTML=head('Данные о партиях','Реестр загруженных серий, их реквизиты и документы.')+`<div class="card table-wrap"><table class="table"><thead><tr><th>Серия</th><th>Дата наполнения</th><th>Срок годности</th><th>Объём</th><th>Наполнял</th><th>Баллонов</th><th>Документы</th><th></th></tr></thead><tbody>${state.batches.map((b,i)=>`<tr><td class="mono"><strong>${escapeHTML(b.number)}</strong></td><td>${date(b.produced)}</td><td>${date(b.expiry)}</td><td>${escapeHTML(b.volume?b.volume+' л':'—')}</td><td>${escapeHTML(b.filler||'—')}</td><td>${b.cylinders.length}</td><td>${b.certificateName?'Сертификат загружен':'Сертификат не загружен'}<br>${b.permitDocumentName?'Разрешение загружено':'Разрешение не загружено'}</td><td><button class="button secondary small" data-batch-detail="${i}">Подробнее</button></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Загруженных серий пока нет</td></tr>'}</tbody></table></div>`;document.querySelectorAll('[data-batch-detail]').forEach(b=>b.onclick=()=>batchDetail(+b.dataset.batchDetail))}
-function batchDetail(index){let b=state.batches[index],items=b.cylinders.map(u=>cyl(u)).filter(Boolean),defects=(b.defects||[]).map(u=>cyl(u)).filter(Boolean);open(`<h2>Серия ${escapeHTML(b.number)}</h2><p>Детальная информация о наполнении и составе партии.</p><div class="detail-grid"><div class="detail"><span>Дата наполнения</span><strong>${date(b.produced)}</strong></div><div class="detail"><span>Срок годности</span><strong>${date(b.expiry)}</strong></div><div class="detail"><span>Объём серии</span><strong>${escapeHTML(b.volume?b.volume+' л':'Не указан')}</strong></div><div class="detail"><span>Наполнял</span><strong>${escapeHTML(b.filler||'—')}</strong></div><div class="detail"><span>Дата разрешения</span><strong>${date(b.permissionDate)}</strong></div><div class="detail"><span>Баллонов</span><strong>${items.length}</strong></div></div><div class="scan-line">Сертификат качества: ${escapeHTML(b.certificateName||'не загружен')}<br>Разрешение: ${escapeHTML(b.permitDocumentName||'не загружено')}</div><h3>Баллоны в партии</h3><div class="table-wrap"><table class="table"><thead><tr><th>Номер</th><th>Внутренний ID</th><th>Объём</th><th>Статус</th><th>Производство</th><th>Освидетельствование</th></tr></thead><tbody>${items.map(c=>`<tr><td class="mono"><strong>${escapeHTML(c.id)}</strong></td><td class="mono">${escapeHTML(c.uid)}</td><td>${escapeHTML(c.volume||b.volume||'—')} л</td><td>${status(c.status)}</td><td>${cylinderMonth(c.made)}</td><td>${cylinderMonth(c.inspection)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">В серии пока нет баллонов</td></tr>'}</tbody></table></div>${defects.length?`<h3>Бракованные баллоны</h3><p>${defects.map(c=>`${escapeHTML(c.id)} (${escapeHTML(c.volume||b.volume||'—')} л)`).join(', ')}</p>`:''}<div class="form-actions"><button class="button secondary" data-close>Закрыть</button></div>`)}
+function batchesData(){view.innerHTML=head('Данные о партиях','Реестр загруженных серий, их реквизиты и документы.')+`<div class="card table-wrap"><table class="table"><thead><tr><th>Серия</th><th>Дата наполнения</th><th>Срок годности</th><th>Объём</th><th>Наполнял</th><th>Баллонов</th><th>Документы</th><th></th></tr></thead><tbody>${state.batches.map((b,i)=>`<tr><td class="mono"><strong>${escapeHTML(b.number)}</strong> <small>${escapeHTML(batchReference(b.batchId))}</small></td><td>${date(b.produced)}</td><td>${date(b.expiry)}</td><td>${escapeHTML(b.volume?b.volume+' л':'—')}</td><td>${escapeHTML(b.filler||'—')}</td><td>${b.cylinders.length}</td><td>${b.certificateName?'Сертификат загружен':'Сертификат не загружен'}<br>${b.permitDocumentName?'Разрешение загружено':'Разрешение не загружено'}</td><td><button class="button secondary small" data-batch-detail="${i}">Подробнее</button></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Загруженных серий пока нет</td></tr>'}</tbody></table></div>`;document.querySelectorAll('[data-batch-detail]').forEach(b=>b.onclick=()=>batchDetail(+b.dataset.batchDetail))}
+function batchDetail(index){let b=state.batches[index],items=b.cylinders.map(u=>cyl(u)).filter(Boolean),defects=(b.defects||[]).map(u=>cyl(u)).filter(Boolean);open(`<h2>Серия ${escapeHTML(b.number)} ${escapeHTML(batchReference(b.batchId))}</h2><p>Детальная информация о наполнении и составе партии.</p><div class="detail-grid"><div class="detail"><span>Дата наполнения</span><strong>${date(b.produced)}</strong></div><div class="detail"><span>Срок годности</span><strong>${date(b.expiry)}</strong></div><div class="detail"><span>Объём серии</span><strong>${escapeHTML(b.volume?b.volume+' л':'Не указан')}</strong></div><div class="detail"><span>Наполнял</span><strong>${escapeHTML(b.filler||'—')}</strong></div><div class="detail"><span>Дата разрешения</span><strong>${date(b.permissionDate)}</strong></div><div class="detail"><span>Баллонов</span><strong>${items.length}</strong></div></div><div class="scan-line">Сертификат качества: ${escapeHTML(b.certificateName||'не загружен')}<br>Разрешение: ${escapeHTML(b.permitDocumentName||'не загружено')}</div><h3>Баллоны в партии</h3><div class="table-wrap"><table class="table"><thead><tr><th>Номер</th><th>Внутренний ID</th><th>Объём</th><th>Статус</th><th>Производство</th><th>Освидетельствование</th></tr></thead><tbody>${items.map(c=>`<tr><td class="mono"><strong>${escapeHTML(c.id)}</strong></td><td class="mono">${escapeHTML(c.uid)}</td><td>${escapeHTML(c.volume||b.volume||'—')} л</td><td>${status(c.status)}</td><td>${cylinderMonth(c.made)}</td><td>${cylinderMonth(c.inspection)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">В серии пока нет баллонов</td></tr>'}</tbody></table></div>${defects.length?`<h3>Бракованные баллоны</h3><p>${defects.map(c=>`${escapeHTML(c.id)} (${escapeHTML(c.volume||b.volume||'—')} л)`).join(', ')}</p>`:''}<div class="form-actions"><button class="button secondary" data-close>Закрыть</button></div>`)}
 
 state.organizations??=[{name:'ООО «Север»',inn:'',contact:''}];
 if(!nav.some(n=>n[0]==='organizations'))nav.splice(nav.findIndex(item => item[0] === 'return') + 1, 0, ['return-history','↶','История возврата']);
@@ -294,9 +295,6 @@ function prepareBatch(form, original, available, fields = new FormData(form)) {
   batch.number = batch.number.trim();
   batch.filler = batch.filler.trim();
   if (!batch.number || !batch.filler) throw new Error('Укажите номер серии и ответственного за наполнение.');
-  if (state.batches.some(existing => existing !== original && existing.number.trim() === batch.number)) {
-    throw new Error(`Серия ${batch.number} уже существует.`);
-  }
   delete batch.cylinder;
   delete batch.manual;
   delete batch.certificate;
@@ -324,7 +322,7 @@ function prepareBatch(form, original, available, fields = new FormData(form)) {
     return cylinder.uid;
   });
   const onRecord = original ? state.issues.flatMap(issue => issue.cylinders.filter(uid =>
-    seriesForCylinder(issue, uid) === original.number)) : [];
+    issueBatchId(issue, uid) === original.batchId)) : [];
   if (onRecord.length && batch.number !== original.number) {
     throw new Error('Номер серии уже указан в протоколе выдачи.');
   }
@@ -332,6 +330,7 @@ function prepareBatch(form, original, available, fields = new FormData(form)) {
     throw new Error('В составе серии есть баллоны с протоколами выдачи. Их нельзя исключить из серии.');
   }
   batch.cylinders = [...chosen];
+  batch.batchId = original?.batchId || crypto.randomUUID();
   batch.defects = defects;
   batch.expiry = original && original.produced === batch.produced
     ? original.expiry || plus18(batch.produced) : plus18(batch.produced);
@@ -351,13 +350,17 @@ async function saveBatch(form, original, available) {
     const cylinder = cyl(id);
     cylinder.volume ||= batch.volume;
     const previousFill = original && cylinder.history.find(event =>
-      event[1] === 'Наполнение' && event[2].startsWith(`Серия ${original.number};`));
+      event[1] === 'Наполнение' && (event[3] === batch.batchId ||
+        (!event[3] && event[0] === original.produced && event[2].startsWith(`Серия ${original.number};`) &&
+          state.batches.filter(candidate => candidate.number === original.number && candidate.produced === original.produced &&
+            candidate.cylinders.includes(id)).length === 1)));
     const label = `Серия ${batch.number}; срок до ${date(batch.expiry)}`;
     if (previousFill) {
       previousFill[0] = batch.produced;
       previousFill[2] = label;
+      previousFill[3] = batch.batchId;
     } else {
-      cylinder.history.unshift([batch.produced, 'Наполнение', label]);
+      cylinder.history.unshift([batch.produced, 'Наполнение', label, batch.batchId]);
     }
     if (batch.defects.includes(id) && cylinder.status !== 'Брак') {
       cylinder.status = 'Брак';
@@ -401,16 +404,49 @@ async function saveBatch(form, original, available) {
   else if (uploaded) toast('Документы партии сохранены');
 }
 
+function issueGroupForCylinder(issue, id) {
+  return (issue.seriesDetails || issue.extraSeries || []).find(group => group.cylinders?.includes(id));
+}
+
 function seriesForCylinder(issue, id) {
-  const group = (issue.seriesDetails || issue.extraSeries || []).find(item => item.cylinders?.includes(id));
-  return group?.batch || issue.series?.[0] || issue.batch;
+  return issueGroupForCylinder(issue, id)?.batch || issue.series?.[0] || issue.batch;
+}
+
+function issueBatchId(issue, id) {
+  return issueGroupForCylinder(issue, id)?.batchId || issue.legacyBatchIds?.[id];
+}
+
+function initializeBatchLinks() {
+  const used = new Set(state.batches.map(batch => batch.batchId).filter(Boolean));
+  let next = 1;
+  for (const batch of state.batches) {
+    if (batch.batchId) continue;
+    while (used.has(`legacy-${next}`)) next++;
+    batch.batchId = `legacy-${next++}`;
+  }
+  for (const issue of state.issues) {
+    for (const id of issue.cylinders || []) {
+      if (issueGroupForCylinder(issue, id)?.batchId || Object.prototype.hasOwnProperty.call(issue.legacyBatchIds || {}, id)) continue;
+      const number = seriesForCylinder(issue, id);
+      const production = issueGroupForCylinder(issue, id)?.production || issue.production;
+      const candidates = state.batches.filter(batch => batch.number === number && batch.cylinders.includes(id));
+      const matchingDate = production ? candidates.filter(batch => batch.produced === production) : [];
+      const match = matchingDate.length === 1 ? matchingDate[0] : candidates.length === 1 ? candidates[0] : null;
+      (issue.legacyBatchIds ??= {})[id] = match?.batchId ?? null;
+    }
+  }
+}
+
+function batchReference(id) {
+  if (!id) return '';
+  return id.startsWith('legacy-') ? `#${id.slice(7)}` : `#${id.slice(-8).toUpperCase()}`;
 }
 
 function issueSeriesDates(issue) {
   if (!issue.seriesDetails?.length || issue.seriesDetails.length === 1) return '';
   return `<table class="table"><thead><tr><th>Серия</th><th>Производство</th>
     <th>Разрешение</th><th>Срок годности</th></tr></thead><tbody>${issue.seriesDetails.map(group =>
-    `<tr><td>${escapeHTML(group.batch)}</td><td>${date(group.production)}</td>
+    `<tr><td>${escapeHTML(group.batch)} ${escapeHTML(batchReference(group.batchId))}</td><td>${date(group.production)}</td>
     <td>${date(group.permission)}</td><td>${date(group.expiry)}</td></tr>`
   ).join('')}</tbody></table>`;
 }
@@ -446,6 +482,7 @@ function returnItem(cylinder, issue) {
     number: cylinder.id,
     volume: cylinder.volume,
     series: issue ? seriesForCylinder(issue, cylinder.uid) : '',
+    batchId: issue ? issueBatchId(issue, cylinder.uid) : undefined,
     organization: issue?.org,
     issuedOn: issue?.date,
     invoice: issue?.invoice,
@@ -458,7 +495,7 @@ function returnItemsTable(items, selectable = false) {
     ${selectable ? `<td><input type="checkbox" name="returnCylinder" value="${escapeHTML(item.uid)}" aria-label="Баллон ${escapeHTML(item.number)}"></td>` : ''}
     <td><strong>${escapeHTML(item.number)}</strong><br><small>${escapeHTML(item.uid)}</small></td>
     <td>${item.volume ? escapeHTML(item.volume) + ' л' : '—'}</td>
-    <td>${escapeHTML(item.series || '—')}</td><td>${date(item.issuedOn)}</td>
+    <td>${escapeHTML(item.series || '—')} ${escapeHTML(batchReference(item.batchId))}</td><td>${date(item.issuedOn)}</td>
     <td>${escapeHTML(item.organization || '—')}</td>
     <td>${escapeHTML(item.protocol || item.invoice || '—')}</td>
   </tr>`).join('');
@@ -625,7 +662,7 @@ function batchMovements(batch) {
   return ids.map(id => {
     const cylinder = cyl(id);
     const movements = cylinder ? cylinderIssues(id)
-      .filter(issue => seriesForCylinder(issue, id) === batch.number)
+      .filter(issue => issueBatchId(issue, id) === batch.batchId)
       .map(issue => ({ issue, returned: issueReturnDate(issue, cylinder) })) : [];
     return { id, cylinder, movements };
   });
@@ -653,7 +690,7 @@ function batchMovementTable(rows, batch) {
 function appendBatchMovements(batch) {
   const rows = batchMovements(batch);
   const actions = $('#modalContent .form-actions');
-  actions.insertAdjacentHTML('beforebegin', `<section id="batchPrint"><h3>Движение баллонов серии ${escapeHTML(batch.number)}</h3>
+  actions.insertAdjacentHTML('beforebegin', `<section id="batchPrint"><h3>Движение баллонов серии ${escapeHTML(batch.number)} ${escapeHTML(batchReference(batch.batchId))}</h3>
     ${allBatchCylindersReturned(rows) ? '<p class="batch-return-note">Все баллоны возвращены. Серию можно закрывать.</p>' : ''}
     ${batchMovementTable(rows, batch)}</section>`);
   actions.insertAdjacentHTML('beforeend', '<button type="button" class="button" id="printBatch">Распечатать</button>');
@@ -691,7 +728,7 @@ function addIssueSeries() {
   group.innerHTML = `<legend>Серия</legend>
     <div class="form-grid three">
       <label class="field">Серия КГМ *<select required data-series-field="batch"><option value="">Выберите серию</option>${state.batches.map(batch =>
-        `<option value="${escapeHTML(batch.number)}">${escapeHTML(batch.number)} · ${batch.volume ? escapeHTML(batch.volume) + ' л' : 'объём не указан'}</option>`
+        `<option value="${escapeHTML(batch.batchId)}">${escapeHTML(batch.number)} · ${date(batch.produced)} · ${batch.volume ? escapeHTML(batch.volume) + ' л' : 'объём не указан'} · ${escapeHTML(batchReference(batch.batchId))}</option>`
       ).join('')}</select></label>
       <label class="field">Дата производства *<input required data-series-field="production" type="date"></label>
       <label class="field">Срок годности<input readonly data-series-field="expiry" type="date"></label>
@@ -712,7 +749,7 @@ function addIssueSeries() {
   const field = name => group.querySelector(`[data-series-field="${name}"]`);
   const list = group.querySelector('[data-series-cylinders]');
   field('batch').onchange = () => {
-    const batch = state.batches.find(item => item.number === field('batch').value);
+    const batch = state.batches.find(item => item.batchId === field('batch').value);
     field('production').value = batch?.produced || '';
     field('expiry').value = batch?.expiry || plus18(batch?.produced);
     field('permission').value = batch?.permissionDate || '';
@@ -724,7 +761,7 @@ function addIssueSeries() {
   field('production').oninput = () => { field('expiry').value = plus18(field('production').value); };
   group.querySelector('[data-confirm-numbers]').onclick = () => {
     if (!field('manual').value.trim()) return toast('Введите номера баллонов');
-    selectManualSeriesCylinders(group, availableInSeries(state.batches.find(item => item.number === field('batch').value)));
+    selectManualSeriesCylinders(group, availableInSeries(state.batches.find(item => item.batchId === field('batch').value)));
   };
 }
 
@@ -733,7 +770,7 @@ function availableInSeries(batch) {
     cylinder && ['На складе', 'Возвращён'].includes(cylinder.status) &&
     !batch.defects?.includes(cylinder.uid) &&
     latestCylinderBatch(cylinder.uid) === batch &&
-    !cylinderIssues(cylinder.uid).some(issue => seriesForCylinder(issue, cylinder.uid) === batch.number &&
+    !cylinderIssues(cylinder.uid).some(issue => issueBatchId(issue, cylinder.uid) === batch.batchId &&
       issueReturnDate(issue, cylinder))
   );
 }
@@ -773,10 +810,13 @@ function issueData() {
   const seriesDetails = [];
   for (const group of form.querySelectorAll('.issue-series')) {
     const read = name => group.querySelector(`[data-series-field="${name}"]`).value;
-    const number = read('batch');
-    if (seenSeries.has(number)) { toast(`Серия ${number} выбрана дважды`); return null; }
-    seenSeries.add(number);
-    const available = availableInSeries(state.batches.find(batch => batch.number === number));
+    const batchId = read('batch');
+    const batch = state.batches.find(item => item.batchId === batchId);
+    if (!batch) { toast('Партия не найдена. Выберите её заново'); return null; }
+    const number = batch.number;
+    if (seenSeries.has(batchId)) { toast(`Партия ${number} ${batchReference(batchId)} выбрана дважды`); return null; }
+    seenSeries.add(batchId);
+    const available = availableInSeries(batch);
     if (!selectManualSeriesCylinders(group, available)) return null;
     const ids = [...group.querySelectorAll('input[type="checkbox"]:checked')].map(box => box.value);
     if (!ids.length) { toast(`Выберите баллоны серии ${number}`); return null; }
@@ -793,10 +833,10 @@ function issueData() {
       }
       seenCylinders.add(id);
     }
-    seriesDetails.push({ batch: number, production: read('production'), expiry, permission: read('permission'), cylinders: ids });
+    seriesDetails.push({ batch: number, batchId, production: read('production'), expiry, permission: read('permission'), cylinders: ids });
   }
   const [{ production, expiry, permission }] = seriesDetails;
-  const series = [...seenSeries];
+  const series = [...new Set(seriesDetails.map(group => group.batch))];
   return { ...issue, production, expiry, permission, series, batch: series.join(', '), cylinders: [...seenCylinders], seriesDetails };
 }
 
